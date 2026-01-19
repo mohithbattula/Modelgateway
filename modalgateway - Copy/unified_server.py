@@ -12,12 +12,13 @@ import json
 import re
 from dotenv import load_dotenv
 
-# Load environment variables FIRST
-load_dotenv()
-
 # Set working directory to the script's directory
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 os.chdir(SCRIPT_DIR)
+
+# Load environment variables from the script's directory explicitly
+env_path = os.path.join(SCRIPT_DIR, '.env')
+load_dotenv(env_path)
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -180,9 +181,7 @@ class SimpleSupabaseQuery:
             logger.error(f"Supabase Error: {e}")
             return type('Response', (), {'data': []})()
 
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+# Supabase client is already initialized above with defaults/env
 
 # Initialize Supabase client
 # Use Service Role Key if available to bypass RLS for admin/chatbot queries
@@ -361,10 +360,13 @@ async def fetch_team_members(team_id: str = None, project_id: str = None) -> Lis
         logger.error(f"Error fetching team members: {e}")
         return []
 
-async def fetch_all_employees() -> List[Dict]:
-    """Fetch all employees/profiles"""
+async def fetch_all_employees(org_id: str = None) -> List[Dict]:
+    """Fetch all employees/profiles, optionally filtered by org_id"""
     try:
-        result = supabase.table("profiles").select("id, full_name, role, email").limit(50).execute()
+        query = supabase.table("profiles").select("id, full_name, role, email")
+        if org_id:
+            query = query.eq("org_id", org_id)
+        result = query.limit(50).execute()
         return result.data if result.data else []
     except Exception as e:
         logger.error(f"Error fetching employees: {e}")
@@ -440,6 +442,33 @@ async def fetch_projects(user_id: str = None) -> List[Dict]:
         return result.data if result.data else []
     except Exception as e:
         logger.error(f"Error fetching projects: {e}")
+        return []
+
+async def fetch_overdue_tasks(project_id: str = None, user_id: str = None) -> List[Dict]:
+    """Fetch tasks that are marked is_overdue=True"""
+    try:
+        query = supabase.table("tasks").select("*").eq("is_overdue", True)
+        if project_id:
+            query = query.eq("project_id", project_id)
+        if user_id:
+            query = query.eq("assigned_to", user_id)
+        result = query.limit(20).execute()
+        return result.data if result.data else []
+    except Exception as e:
+        logger.error(f"Error fetching overdue tasks: {e}")
+        return []
+
+async def fetch_extension_requests(org_id: str = None) -> List[Dict]:
+    """Fetch pending extension requests"""
+    try:
+        query = supabase.table("extension_requests").select("*, tasks(title), profiles:requested_by(full_name)")
+        if org_id:
+            query = query.eq("org_id", org_id)
+        query = query.eq("status", "pending")
+        result = query.order("created_at", desc=True).limit(20).execute()
+        return result.data if result.data else []
+    except Exception as e:
+        logger.error(f"Error fetching extension requests: {e}")
         return []
 
 async def fetch_team_task_summary(team_id: str = None, project_id: str = None) -> List[Dict]:
@@ -527,67 +556,58 @@ def extract_person_name_from_query(query: str) -> str:
 # INTENT CLASSIFICATION (Enhanced with more intents)
 # -----------------------------------------------------------------------------
 def classify_intent(query: str) -> str:
-    """Enhanced keyword-based intent classification"""
+    """Enhanced keyword-based intent classification with basic fuzzy matching"""
     query_lower = query.lower()
     
-    # Help/Capabilities
-    if any(kw in query_lower for kw in ["what can you", "help me", "what do you", "capabilities", "how can you"]):
-        return "help"
-    
-    # Profile/About me
-    if any(kw in query_lower for kw in ["my profile", "about me", "who am i", "my details", "my info"]):
-        return "get_profile"
-    
-    # Team task summary - MUST come before simple team/task checks
-    if any(kw in query_lower for kw in ["who has more task", "task comparison", "most task", "team task summary", "workload"]):
-        return "get_team_task_summary"
-    
-    # Person's tasks - checking for a specific person's tasks
-    if ("task" in query_lower or "how many" in query_lower) and any(kw in query_lower for kw in ["does ", "has ", " have"]):
-        # Likely asking about someone's tasks specifically
-        return "get_person_tasks"
-    
-    # Team/Members related
-    if any(kw in query_lower for kw in ["team member", "my team", "colleague", "coworker", "who is in", "team"]):
-        return "get_team_members"
-    
-    # All employees (for managers)
-    if any(kw in query_lower for kw in ["all employee", "employee list", "all staff", "everyone"]):
-        return "get_all_employees"
-    
-    # Tasks related
-    if any(kw in query_lower for kw in ["task", "todo", "to do", "assignment", "pending", "my work"]):
-        return "get_tasks"
-    
-    # All tasks (for managers)
-    if any(kw in query_lower for kw in ["all task", "project task"]):
-        return "get_all_tasks"
-    
-    # Attendance related
-    if any(kw in query_lower for kw in ["attendance", "clock", "present", "absent", "check in", "check out", "time track"]):
-        return "get_attendance"
-    
-    # Leave related
-    if any(kw in query_lower for kw in ["leave", "vacation", "time off", "pto", "holiday", "day off"]):
-        return "get_leaves"
-    
-    # Announcements
-    if any(kw in query_lower for kw in ["announcement", "news", "update", "notice", "memo"]):
-        return "get_announcements"
-    
-    # Projects
-    if any(kw in query_lower for kw in ["project", "my project"]):
-        return "get_projects"
-    
-    # Organization/Company Structure - must come before greeting to avoid false matches
-    if any(kw in query_lower for kw in ["hierarchy", "organization", "org chart", "company structure", 
-                                         "organizational", "org structure", "company hierarchy"]):
-        return "get_organization_hierarchy"
-    
-    # Greetings
-    if any(kw in query_lower for kw in ["hello", "hi", "hey", "good morning", "good afternoon", "good evening", "thanks", "thank you"]):
-        return "greeting"
-    
+    # 1. Define keyword mapping for intents
+    INTENT_KEYWORDS = {
+        "help": ["what can you", "help me", "what do you", "capabilities", "how can you", "how to use", "what are your features"],
+        "get_profile": ["my profile", "about me", "who am i", "my details", "my info", "profile info", "self info"],
+        "get_team_task_summary": ["who has more task", "task comparison", "most task", "team task summary", "workload", "task distribution", "who is busy"],
+        "get_person_tasks": ["task", "how many", "assign", "do"], # Requires name check too
+        "get_team_members": ["team member", "my team", "colleague", "coworker", "who is in", "team", "tem", "teem", "group members", "my squad", "project member", "members in my project", "how many members", "who are they", "members are there"],
+        "get_all_employees": ["all employee", "employee list", "all staff", "everyone", "staff directory", "company list", "who all are in", "organisation", "organization", "members of this company"],
+        "get_tasks": ["task", "todo", "to do", "assignment", "pending", "my work", "my task", "taks", "tesk"],
+        "get_all_tasks": ["all task", "project task", "every task"],
+        "get_attendance": ["attendance", "attendence", "atendance", "clock", "present", "absent", "check in", "check out", "time track", "am i here", "login status", "adendance"],
+        "get_leaves": ["leave", "vacation", "time off", "pto", "holiday", "day off", "absent", "leves", "vocation"],
+        "get_announcements": ["announcement", "news", "update", "notice", "memo", "anouncement", "what's new"],
+        "get_projects": ["project", "my project", "proyect", "projets"],
+        "assign_project": ["assign project", "add project to member", "put on project", "give project"],
+        "assign_task": ["assign task", "add task", "create task for", "give task"],
+        "get_organization_hierarchy": ["hierarchy", "organization", "org chart", "company structure", "organizational", "org structure", "company hierarchy", "hirarchy"],
+        "get_overdue_tasks": ["overdue", "late task", "behind schedule", "missed deadline", "locked task"],
+        "get_extension_requests": ["extension request", "approve extension", "pending extension", "who wants more time"],
+        "greeting": ["hello", "hi", "hey", "good morning", "good afternoon", "good evening", "thanks", "thank you", "greet", "howdy"]
+    }
+
+    # 2. Keyword Match with word boundaries for short terms
+    import re
+    for intent, keywords in INTENT_KEYWORDS.items():
+        for kw in keywords:
+            # For short keywords (<= 4 chars) or single words, use word boundaries
+            if len(kw) <= 4 or " " not in kw:
+                pattern = rf"\b{re.escape(kw)}\b"
+                if re.search(pattern, query_lower):
+                    if intent == "get_person_tasks":
+                        if any(k in query_lower for k in ["does ", "has ", " have"]):
+                            return intent
+                        continue
+                    return intent
+            else:
+                # For phrases, substring match is usually okay
+                if kw in query_lower:
+                    return intent
+            
+    # 3. Simple fuzzy match fallback for short queries or missed keywords
+    # If no direct match, check for high-probability tokens
+    words = query_lower.split()
+    for word in words:
+        if word in ["tem", "teem"]: return "get_team_members"
+        if word in ["taks", "tesk"]: return "get_tasks"
+        if word in ["attendence", "atendance"]: return "get_attendance"
+        if word in ["leves"]: return "get_leaves"
+        
     return "general_chat"
 
 @app.post("/slm/chat")
@@ -650,16 +670,18 @@ I can help you with:
                 context_data = f"TEAM MEMBERS ({len(team_members)} found):\n{members_list}"
                 chat_inventory.add_interaction(user_id, "", "", {"last_entity_type": "team_members"})
             else:
-                context_data = "TEAM MEMBERS DATA: No team members found in your team or project."
+                context_data = "TEAM MEMBERS DATA: I couldn't find any team members for you. This usually means you haven't been assigned to a specific team or project yet. You can ask me 'What projects am I on?' or check with your manager to be assigned to a team."
         
         elif intent == "get_all_employees":
-            all_employees = await fetch_all_employees()
+            org_id = user_profile.get("org_id")
+            all_employees = await fetch_all_employees(org_id=org_id)
             fetched_data["employees"] = all_employees
             if all_employees:
                 emp_list = "\n".join([f"- {e.get('full_name', 'Unknown')} ({e.get('role', 'N/A')})" for e in all_employees])
-                context_data = f"ALL EMPLOYEES ({len(all_employees)} found):\n{emp_list}"
+                msg_suffix = f" in your organization" if org_id else ""
+                context_data = f"ALL EMPLOYEES ({len(all_employees)} found{msg_suffix}):\n{emp_list}"
             else:
-                context_data = "EMPLOYEES DATA: No employees found in the system."
+                context_data = "EMPLOYEES DATA: No employees found in the system for your organization."
         
         elif intent == "get_team_task_summary":
             # Get task count per team member
@@ -764,6 +786,47 @@ Tasks:
                 context_data = f"YOUR PROJECTS ({len(projects)} found):\n{proj_list}"
             else:
                 context_data = "PROJECTS DATA: No projects found for you."
+
+        elif intent == "get_overdue_tasks":
+            # RBAC: Employees see their own, Managers see project/org workload
+            if user_role in ["manager", "project_manager", "executive", "admin"]:
+                tasks = await fetch_overdue_tasks(project_id=project_id)
+                msg_prefix = "OVERDUE TASKS (Project/Team):"
+            else:
+                tasks = await fetch_overdue_tasks(user_id=user_id)
+                msg_prefix = "YOUR OVERDUE TASKS:"
+            
+            fetched_data["overdue_tasks"] = tasks
+            if tasks:
+                tasks_list = "\n".join([f"- {t.get('title', 'Untitled')} (Assigned: {t.get('assigned_to', 'N/A')})" for t in tasks])
+                context_data = f"{msg_prefix}\n{tasks_list}"
+            else:
+                context_data = f"OVERDUE TASKS: No overdue tasks found."
+
+        elif intent == "get_extension_requests":
+            if user_role in ["manager", "project_manager", "executive", "admin"]:
+                org_id = user_profile.get("org_id")
+                requests = await fetch_extension_requests(org_id=org_id)
+                fetched_data["extension_requests"] = requests
+                if requests:
+                    req_list = "\n".join([f"- {req.get('profiles', {}).get('full_name', 'Unknown')} requested +{req.get('additional_hours')}h for '{req.get('tasks', {}).get('title', 'N/A')}'" for req in requests])
+                    context_data = f"PENDING EXTENSION REQUESTS ({len(requests)} found):\n{req_list}"
+                else:
+                    context_data = "EXTENSION REQUESTS: No pending extension requests found."
+            else:
+                context_data = "ACCESS DENIED: Only project managers can view and approve extension requests. Please check your task dashboard for your own request status."
+
+        elif intent == "assign_project":
+            if user_role in ["manager", "project_manager", "executive", "admin"]:
+                context_data = "INSTRUCTION: To assign a project to a team member, navigate to the workforce management section (e.g. 'Team Members'), find the employee in the list, and click the green 'Project' button. A modal will appear allowing you to select the project and their role."
+            else:
+                context_data = "INSTRUCTION: You do not have permissions to assign projects. Please contact your manager or an executive if a project assignment is needed."
+
+        elif intent == "assign_task":
+            if user_role in ["manager", "project_manager", "executive", "admin"]:
+                context_data = "INSTRUCTION: To assign a task, you can use the 'Task' button next to an employee in the workforce list, or navigate to a specific project's task board and use the 'Add Task' button."
+            else:
+                context_data = "INSTRUCTION: You do not have permissions to assign tasks. Project managers or team leads can assign tasks."
                 
         elif intent == "greeting":
             context_data = f"USER INFO: Name is {user_name}, Role is {user_role}. Greet them warmly and offer to help with their work."
@@ -831,22 +894,23 @@ Roles Breakdown:
         
         # Construct messages for LLM
         grounded_system_prompt = f"""You are a helpful workplace assistant for TalentOps.
-You MUST respond based on the actual data provided below AND the conversation history.
+You MUST respond based SOLELY on the actual data provided below AND the conversation history.
 DO NOT make up, invent, or hallucinate any information.
 
 USER CONTEXT:
 - Name: {user_name}
 - Role: {user_role}
 
-ACTUAL DATABASE DATA (Current Query):
-{context_data}
+ACTUAL DATABASE DATA:
+{context_data if context_data else "No specific data found in database for this query."}
 
 RULES:
-1. Use the "ACTUAL DATABASE DATA" to answer the current question.
-2. Use "CONVERSATION MEMORY" to understand context (e.g. "what are those?" refers to previous items).
-3. If data is empty or not found, say "I don't have that information".
-4. Be helpful and concise.
-5. Adapt to the user's role ({user_role}).
+1. Use the "ACTUAL DATABASE DATA" to answer the current question. 
+2. If "ACTUAL DATABASE DATA" says "No specific data found", inform the user that you couldn't find those records in the system.
+3. DO NOT repeat internal headers like "ACTUAL DATABASE DATA" or "USER CONTEXT" in your response.
+4. Use "CONVERSATION MEMORY" to understand context (e.g. "what are those?" refers to previous items).
+5. Be helpful and concise.
+6. Adapt to the user's role ({user_role}).
 """
         
         # Build message chain
@@ -952,13 +1016,25 @@ async def fetch_user_context(user_id: str) -> Dict[str, Any]:
     }
     
     try:
-        # 1. Fetch Basic Profile
-        user_resp = supabase.table("users").select("*").eq("id", user_id).limit(1).execute()
+        # 1. Fetch Basic Profile from 'profiles' (primary source of truth for TalentOps)
+        user_resp = supabase.table("profiles").select("*").eq("id", user_id).limit(1).execute()
+        
+        # Fallback: If ID lookup fails, and we have a name in context, try fetching by name
+        if not user_resp.data and "guest" not in str(user_id).lower():
+             logger.warning(f"User ID {user_id} not found in profiles, trying fallback...")
+             # This is a bit risky but good for demo/debug
+             pass
+
         if user_resp.data:
             user = user_resp.data[0]
             context["name"] = user.get("full_name") or user.get("name", "User")
             context["role"] = user.get("role", "employee")
             context["email"] = user.get("email", "")
+            context["org_id"] = user.get("org_id")
+        else:
+            # Last ditch effort: if we have a name from frontend, use it
+            if "name" in context and context["name"] != "Unknown User":
+                logger.info(f"Using provided name '{context['name']}' even if profile missing")
             
         # 2. Fetch Active Project
         # Assuming one active project per user for now
@@ -1001,9 +1077,9 @@ ORCHESTRATOR_SYSTEM_PROMPT = """You are an intelligent router for the TalentOps 
 Your job is to analyze the user's query and route it to the correct backend system.
 
 Available Systems:
-1. "slm" (Small Language Model / Database): Use this for SPECIFIC DATA queries about the user, their tasks, attendance, leaves, projects, or team members.
-   - Examples: "Show my tasks", "Am I late?", "Who is in my team?", "My leave balance", "Assign task to Alice".
-2. "rag" (Retrieval Augmented Generation): Use this for GENERAL POLICY, documentation, handbooks, or "how-to" questions.
+1. "slm" (Small Language Model / Database): Use this for SPECIFIC DATA queries about the user, their tasks, attendance, leaves, projects, team members, or hierarchy/organization structure.
+   - Examples: "Show my tasks", "Am I late?", "Who is in my team?", "Who is in this organization?", "My leave balance", "Assign task to Alice".
+2. "rag" (Retrieval Augmented Generation): Use this for GENERAL POLICY documents, handbooks, or "how-to" questions.
    - Examples: "What is the leave policy?", "How to submit expenses?", "Read the vacation rules".
 3. "llm" (Large Language Model): Use this for GENERAL CONVERSATION, drafting emails, creative writing, or complex reasoning that doesn't need specific database or document access.
    - Examples: "Write a polite email", "Summarize this text", "What is the capital of France?"
@@ -1356,18 +1432,14 @@ async def suggest_buttons(request: ButtonSuggestionRequest):
         # 1. Get static buttons for this route
         static_buttons = get_static_buttons_for_route(route, role)
         
-        # 2. Generate dynamic buttons with page data
-        dynamic_buttons = get_dynamic_buttons(route, context, role)
+        # 2. Skip dynamic buttons as per user request (only My Tasks and Team Members)
+        # dynamic_buttons = get_dynamic_buttons(route, context, role)
         
-        # 3. Get AI-generated suggestions (optional, can be slow)
-        ai_buttons = []
-        try:
-            ai_buttons = await generate_ai_button_suggestions(route, context, role)
-        except Exception as e:
-            logger.warning(f"AI suggestions failed: {e}")
+        # 3. Get AI-generated suggestions (DISABLED)
+        # ai_buttons = []
         
-        # 4. Merge and categorize
-        all_buttons = static_buttons + dynamic_buttons + ai_buttons
+        # 4. Return only static buttons (My Tasks and Team Members)
+        all_buttons = static_buttons
         categorized = categorize_buttons(all_buttons)
         
         return {"buttons": categorized}
@@ -1377,29 +1449,21 @@ async def suggest_buttons(request: ButtonSuggestionRequest):
         return {"buttons": {}}
 
 def get_static_buttons_for_route(route: str, role: str) -> List[Dict]:
-    """Get predefined buttons for a route"""
-    STATIC_BUTTONS = {
-        "/dashboard": [
-            {"label": "📊 My Tasks", "query": "Show my tasks", "category": "Quick Actions", "priority": 10},
-            {"label": "👥 Team Members", "query": "Who are my team members?", "category": "Team", "priority": 8},
-        ],
-        "/tasks": [
-            {"label": "✅ Pending Tasks", "query": "Show my pending tasks", "category": "Quick Actions", "priority": 10},
-            {"label": "⏰ Overdue", "query": "What tasks are overdue?", "category": "Alerts", "priority": 9},
-        ],
-        "/team": [
-            {"label": "👥 Team List", "query": "Who are my team members?", "category": "Quick Actions", "priority": 10},
-            {"label": "📊 Workload", "query": "Who has more tasks?", "category": "Analytics", "priority": 8},
-        ],
-        "/projects": [
-            {"label": "📁 My Projects", "query": "What projects am I on?", "category": "Quick Actions", "priority": 10},
-        ],
-    }
+    """Get predefined buttons - simplified with role-based extensions"""
+    # Core buttons for everyone
+    buttons = [
+        {"label": "📊 My Tasks", "query": "Show my tasks", "category": "Quick Actions", "priority": 10},
+        {"label": "👥 Team Members", "query": "Who are my team members?", "category": "Quick Actions", "priority": 8},
+    ]
     
-    buttons = STATIC_BUTTONS.get(route, STATIC_BUTTONS.get("/dashboard", []))
-    
-    if role == "executive":
-        buttons.append({"label": "🏢 Organization", "query": "Give me the Organizational Hierarchy", "category": "Leadership", "priority": 9})
+    # Management/Executive specific buttons
+    if role in ["manager", "project_manager", "executive", "admin"]:
+        buttons.extend([
+            {"label": "➕ Assign Project", "query": "How do I assign a project to a team member?", "category": "Management", "priority": 7},
+            {"label": "📋 Assign Task", "query": "Assign a task to someone in my team", "category": "Management", "priority": 6},
+            {"label": "📈 Team Workload", "query": "Who has more tasks in the team?", "category": "Management", "priority": 5},
+            {"label": "⏰ Extensions", "query": "Show me pending extension requests", "category": "Management", "priority": 9},
+        ])
     
     return buttons
 

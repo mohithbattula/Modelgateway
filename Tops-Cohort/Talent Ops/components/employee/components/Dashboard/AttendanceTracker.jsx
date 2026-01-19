@@ -147,6 +147,9 @@ const AttendanceTracker = () => {
 
                 if (error) throw error;
 
+                // Start task timers for time-based tracking
+                await supabase.rpc('start_task_timers', { p_user_id: userId });
+
                 setStatus('checked-in');
                 setCheckInTime(now);
                 setCheckOutTime(null);
@@ -191,6 +194,9 @@ const AttendanceTracker = () => {
                 .eq('date', dateString);
 
             if (error) throw error;
+
+            // Stop task timers for time-based tracking
+            await supabase.rpc('stop_task_timers', { p_user_id: userId });
 
             setStatus('checked-out');
             setCheckOutTime(now);

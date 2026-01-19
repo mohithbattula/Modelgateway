@@ -610,6 +610,48 @@ const TaskLifecyclePage = ({ userRole = 'employee', userId, orgId, addToast, pro
                             <h4 style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: '12px' }}>LIFECYCLE PROGRESS</h4>
                             <LifecycleProgress currentPhase={selectedTask.lifecycle_state} subState={selectedTask.sub_state} />
                         </div>
+
+                        {/* Manager Guidance Section */}
+                        {(() => {
+                            let parsedValidations = selectedTask.phase_validations;
+                            if (typeof selectedTask.phase_validations === 'string') {
+                                try {
+                                    parsedValidations = JSON.parse(selectedTask.phase_validations);
+                                } catch (e) { }
+                            }
+                            const currentPhaseKey = selectedTask.lifecycle_state || parsedValidations?.active_phases?.[0] || 'requirement_refiner';
+                            const guidance = parsedValidations?.guidance?.[currentPhaseKey];
+                            const currentPhaseLabel = LIFECYCLE_PHASES.find(p => p.key === currentPhaseKey)?.label || 'Current Phase';
+
+                            if (!guidance) return null;
+
+                            return (
+                                <div style={{
+                                    padding: '16px',
+                                    backgroundColor: '#eff6ff',
+                                    borderRadius: '12px',
+                                    border: '1px solid #bfdbfe',
+                                    marginBottom: '24px'
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                                        <FileText size={16} style={{ color: '#2563eb' }} />
+                                        <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#1e40af' }}>
+                                            Manager Guidance for {currentPhaseLabel}
+                                        </span>
+                                    </div>
+                                    <p style={{
+                                        fontSize: '0.9rem',
+                                        color: '#1e3a5f',
+                                        lineHeight: '1.6',
+                                        margin: 0,
+                                        whiteSpace: 'pre-wrap'
+                                    }}>
+                                        {guidance}
+                                    </p>
+                                </div>
+                            );
+                        })()}
+
                         <div style={{ marginBottom: '24px' }}>
                             <h4 style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}><History size={16} /> STATE HISTORY</h4>
                             {historyLoading ? <p>Loading...</p> : taskHistory.length === 0 ? <p style={{ color: 'var(--text-secondary)' }}>No transitions yet.</p> : (

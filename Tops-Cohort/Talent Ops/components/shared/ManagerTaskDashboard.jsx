@@ -48,6 +48,10 @@ const ManagerTaskDashboard = ({ userRole = 'manager', userId, addToast }) => {
     const [taskWithIssue, setTaskWithIssue] = useState(null);
     const [resolvingIssue, setResolvingIssue] = useState(false);
 
+    // Extension requests state
+    const [extensionRequests, setExtensionRequests] = useState([]);
+    const [processingExtension, setProcessingExtension] = useState(null);
+
     useEffect(() => {
         fetchAllData();
     }, [userId]);
@@ -55,9 +59,86 @@ const ManagerTaskDashboard = ({ userRole = 'manager', userId, addToast }) => {
     const fetchAllData = async () => {
         setLoading(true);
         try {
-            await Promise.all([fetchValidationQueue(), fetchAllTasks()]);
+            await Promise.all([fetchValidationQueue(), fetchAllTasks(), fetchExtensionRequests()]);
         } finally {
             setLoading(false);
+        }
+    };
+
+    const fetchExtensionRequests = async () => {
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return;
+
+            const { data: profile } = await supabase
+                .from('profiles')
+                .select('org_id')
+                .eq('id', user.id)
+                .single();
+
+            const { data, error } = await supabase
+                .from('extension_requests')
+                .select(`
+                    *,
+                    tasks(id, title, allocated_hours, assigned_to, lifecycle_state),
+                    profiles:requested_by(full_name, email)
+                `)
+                .eq('status', 'pending')
+                .eq('org_id', profile?.org_id)
+                .order('created_at', { ascending: false });
+
+            if (error) throw error;
+            setExtensionRequests(data || []);
+        } catch (err) {
+            console.error('Error fetching extension requests:', err);
+        }
+    };
+
+    const handleApproveExtension = async (request) => {
+        setProcessingExtension(request.id);
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            const { data, error } = await supabase.rpc('approve_extension_request', {
+                p_request_id: request.id,
+                p_approver_id: user.id
+            });
+
+            if (error) throw error;
+            if (data?.success) {
+                addToast?.('Extension approved! Task unlocked.', 'success');
+                fetchAllData();
+            } else {
+                addToast?.(data?.message || 'Failed to approve extension', 'error');
+            }
+        } catch (err) {
+            console.error('Error approving extension:', err);
+            addToast?.('Failed to approve: ' + err.message, 'error');
+        } finally {
+            setProcessingExtension(null);
+        }
+    };
+
+    const handleRejectExtension = async (request) => {
+        setProcessingExtension(request.id);
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            const { data, error } = await supabase.rpc('reject_extension_request', {
+                p_request_id: request.id,
+                p_approver_id: user.id
+            });
+
+            if (error) throw error;
+            if (data?.success) {
+                addToast?.('Extension request rejected.', 'info');
+                fetchAllData();
+            } else {
+                addToast?.(data?.message || 'Failed to reject extension', 'error');
+            }
+        } catch (err) {
+            console.error('Error rejecting extension:', err);
+            addToast?.('Failed to reject: ' + err.message, 'error');
+        } finally {
+            setProcessingExtension(null);
         }
     };
 
@@ -415,7 +496,8 @@ const ManagerTaskDashboard = ({ userRole = 'manager', userId, addToast }) => {
                 {[
                     { id: 'validation', label: 'Validation Queue', icon: Inbox, count: validationQueue.length },
                     { id: 'all', label: 'All Tasks', icon: BarChart3, count: stats.total },
-                    { id: 'byEmployee', label: 'By Employee', icon: Users, count: Object.keys(tasksByEmployee).length }
+                    { id: 'byEmployee', label: 'By Employee', icon: Users, count: Object.keys(tasksByEmployee).length },
+                    { id: 'extensions', label: 'Extension Requests', icon: Clock, count: extensionRequests.length }
                 ].map(tab => (
                     <button
                         key={tab.id}
@@ -749,6 +831,103 @@ const ManagerTaskDashboard = ({ userRole = 'manager', userId, addToast }) => {
                 </div>
             )}
 
+            {/* Extension Requests Tab */}
+            {activeTab === 'extensions' && (
+                <div style={{
+                    backgroundColor: 'var(--surface)',
+                    borderRadius: '16px',
+                    border: '1px solid var(--border)',
+                    overflow: 'hidden'
+                }}>
+                    {extensionRequests.length === 0 ? (
+                        <div style={{ padding: '60px', textAlign: 'center' }}>
+                            <Clock size={48} color="#94a3b8" style={{ marginBottom: '16px' }} />
+                            <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem' }}>No pending extension requests</p>
+                        </div>
+                    ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column' }}>
+                            {extensionRequests.map(request => (
+                                <div key={request.id} style={{
+                                    padding: '20px',
+                                    borderBottom: '1px solid var(--border)',
+                                    backgroundColor: '#fef2f2'
+                                }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
+                                        <div>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                                                <span style={{ fontWeight: 600, color: '#991b1b' }}>🔒 {request.tasks?.title || 'Unknown Task'}</span>
+                                                <span style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: '4px', backgroundColor: '#fef3c7', color: '#92400e' }}>
+                                                    +{request.additional_hours} hrs requested
+                                                </span>
+                                            </div>
+                                            <div style={{ fontSize: '0.85rem', color: '#64748b' }}>
+                                                Requested by: {request.profiles?.full_name || request.profiles?.email || 'Unknown'}
+                                            </div>
+                                            <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+                                                {new Date(request.created_at).toLocaleString()}
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'flex', gap: '8px' }}>
+                                            <button
+                                                onClick={() => handleApproveExtension(request)}
+                                                disabled={processingExtension === request.id}
+                                                style={{
+                                                    padding: '8px 16px',
+                                                    borderRadius: '8px',
+                                                    backgroundColor: '#10b981',
+                                                    color: 'white',
+                                                    border: 'none',
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer',
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '6px',
+                                                    opacity: processingExtension === request.id ? 0.6 : 1
+                                                }}
+                                            >
+                                                <CheckCircle size={16} /> Approve
+                                            </button>
+                                            <button
+                                                onClick={() => handleRejectExtension(request)}
+                                                disabled={processingExtension === request.id}
+                                                style={{
+                                                    padding: '8px 16px',
+                                                    borderRadius: '8px',
+                                                    backgroundColor: '#ef4444',
+                                                    color: 'white',
+                                                    border: 'none',
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer',
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '6px',
+                                                    opacity: processingExtension === request.id ? 0.6 : 1
+                                                }}
+                                            >
+                                                <XCircle size={16} /> Reject
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div style={{
+                                        padding: '12px',
+                                        backgroundColor: 'white',
+                                        borderRadius: '8px',
+                                        border: '1px solid #fecaca'
+                                    }}>
+                                        <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#991b1b', marginBottom: '4px' }}>
+                                            Reason:
+                                        </div>
+                                        <p style={{ fontSize: '0.9rem', color: '#1e293b', margin: 0, whiteSpace: 'pre-wrap' }}>
+                                            {request.reason}
+                                        </p>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
+
             {/* Task Details Modal */}
             {showTaskModal && selectedTask && (
                 <div style={{
@@ -783,6 +962,47 @@ const ManagerTaskDashboard = ({ userRole = 'manager', userId, addToast }) => {
                                 <div style={{ fontWeight: 600 }}>{getPhaseInfo(selectedTask.lifecycle_state).label}</div>
                             </div>
                         </div>
+
+                        {/* Manager Guidance Section */}
+                        {(() => {
+                            let parsedValidations = selectedTask.phase_validations;
+                            if (typeof selectedTask.phase_validations === 'string') {
+                                try {
+                                    parsedValidations = JSON.parse(selectedTask.phase_validations);
+                                } catch (e) { }
+                            }
+                            const currentPhaseKey = selectedTask.lifecycle_state || parsedValidations?.active_phases?.[0] || 'requirement_refiner';
+                            const guidance = parsedValidations?.guidance?.[currentPhaseKey];
+                            const currentPhaseLabel = LIFECYCLE_PHASES.find(p => p.key === currentPhaseKey)?.label || 'Current Phase';
+
+                            if (!guidance) return null;
+
+                            return (
+                                <div style={{
+                                    padding: '16px',
+                                    backgroundColor: '#eff6ff',
+                                    borderRadius: '12px',
+                                    border: '1px solid #bfdbfe',
+                                    marginBottom: '24px'
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                                        <FileText size={16} style={{ color: '#2563eb' }} />
+                                        <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#1e40af' }}>
+                                            Manager Guidance for {currentPhaseLabel}
+                                        </span>
+                                    </div>
+                                    <p style={{
+                                        fontSize: '0.9rem',
+                                        color: '#1e3a5f',
+                                        lineHeight: '1.6',
+                                        margin: 0,
+                                        whiteSpace: 'pre-wrap'
+                                    }}>
+                                        {guidance}
+                                    </p>
+                                </div>
+                            );
+                        })()}
 
                         {/* History */}
                         <div style={{ marginBottom: '24px' }}>

@@ -15,7 +15,6 @@ const Chatbot = () => {
     ]);
     const [isLoading, setIsLoading] = useState(false);
     const [userProfile, setUserProfile] = useState(null);
-    const [smartButtons, setSmartButtons] = useState([]);
     const messagesEndRef = useRef(null);
 
     // Dragging state
@@ -29,7 +28,6 @@ const Chatbot = () => {
 
     // Get current page context
     const location = useLocation();
-
 
     // Fetch user profile on mount
     useEffect(() => {
@@ -66,12 +64,14 @@ const Chatbot = () => {
         localStorage.setItem('chatbot-position', JSON.stringify(position));
     }, [position]);
 
-    const handleSend = async () => {
-        if (!input.trim() || isLoading) return;
+    const handleSend = async (queryText = null) => {
+        // Ensure queryText is a string, not a React event object
+        const textToUse = typeof queryText === 'string' ? queryText : null;
+        const userMessage = textToUse || input.trim();
+        if (!userMessage || isLoading) return;
 
-        const userMessage = input.trim();
         setMessages(prev => [...prev, { role: 'user', text: userMessage }]);
-        setInput('');
+        if (!queryText) setInput(''); // Only clear if typed manually
         setIsLoading(true);
 
         try {
@@ -403,7 +403,7 @@ const Chatbot = () => {
                             }}
                         />
                         <button
-                            onClick={handleSend}
+                            onClick={() => handleSend()}
                             disabled={isLoading || !input.trim()}
                             style={{
                                 width: '44px',

@@ -72,6 +72,12 @@ const ModulePage = ({ title, type }) => {
     const [policies, setPolicies] = useState([]);
     const [showAddPolicyModal, setShowAddPolicyModal] = useState(false);
 
+    // State for Assignment Modals
+    const [showAssignProjectModal, setShowAssignProjectModal] = useState(false);
+    const [showAssignTaskModal, setShowAssignTaskModal] = useState(false);
+    const [allOrgProjects, setAllOrgProjects] = useState([]);
+    const [assignmentLoading, setAssignmentLoading] = useState(false);
+
 
     React.useEffect(() => {
         const fetchData = async () => {
@@ -430,9 +436,27 @@ const ModulePage = ({ title, type }) => {
             }
         };
 
+        const fetchAllProjects = async () => {
+            if (!orgId) return;
+            try {
+                const { data, error } = await supabase
+                    .from('projects')
+                    .select('id, name')
+                    .eq('org_id', orgId)
+                    .order('name');
+                if (error) throw error;
+                setAllOrgProjects(data || []);
+            } catch (error) {
+                console.error('Error fetching all projects:', error);
+            }
+        };
+
         fetchData();
         if (type === 'leaves' || type === 'my-leaves') {
             fetchRemainingLeaves();
+        }
+        if (type === 'workforce') {
+            fetchAllProjects();
         }
     }, [type, refreshTrigger, currentProject?.id, orgId, userId]);
 
@@ -744,6 +768,12 @@ const ModulePage = ({ title, type }) => {
             setShowCandidateModal(true);
         } else if (type === 'policies' && action === 'Add Policy') {
             setShowAddPolicyModal(true);
+        } else if (action === 'Assign Project') {
+            setSelectedEmployee(item);
+            setShowAssignProjectModal(true);
+        } else if (action === 'Assign Task') {
+            setSelectedEmployee(item);
+            setShowAssignTaskModal(true);
         } else {
             addToast(`${action} clicked${item ? ` for ${item.name || item.id}` : ''}`, 'info');
         }
@@ -840,7 +870,7 @@ const ModulePage = ({ title, type }) => {
     if (type === 'analytics') {
         customView = <AnalyticsDemo currentProject={currentProject} projectRole={projectRole} userId={userId} hideHeader={true} />;
     } else if (type === 'tasks') {
-        customView = <AllTasksView key="team-tasks" userRole={userRole} projectRole={projectRole} userId={userId} addToast={addToast} viewMode="team_tasks" orgId={orgId} hideHeader={true} />;
+        customView = <AllTasksView key="team-tasks" userRole={userRole} projectRole={projectRole} userId={userId} addToast={addToast} viewMode="team_tasks" orgId={orgId} hideHeader={false} hideTitle={true} />;
     } else if (type === 'global-tasks') {
         customView = <AllTasksView key="global-tasks" userRole={userRole} projectRole={projectRole} userId={userId} addToast={addToast} viewMode="global_tasks" orgId={orgId} hideHeader={true} />;
     } else if (type === 'personal-tasks') {
@@ -935,6 +965,50 @@ const ModulePage = ({ title, type }) => {
                             >
                                 <Edit size={14} />
                                 Edit
+                            </button>
+                            <button
+                                onClick={() => handleAction('Assign Project', row)}
+                                style={{
+                                    padding: '6px 12px',
+                                    borderRadius: '6px',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 600,
+                                    backgroundColor: '#dcfce7',
+                                    color: '#166534',
+                                    border: '1px solid #86efac',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    transition: 'all 0.2s'
+                                }}
+                                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#bbf7d0'}
+                                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#dcfce7'}
+                            >
+                                <Plus size={14} />
+                                Project
+                            </button>
+                            <button
+                                onClick={() => handleAction('Assign Task', row)}
+                                style={{
+                                    padding: '6px 12px',
+                                    borderRadius: '6px',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 600,
+                                    backgroundColor: '#ede9fe',
+                                    color: '#5b21b6',
+                                    border: '1px solid #c4b5fd',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    transition: 'all 0.2s'
+                                }}
+                                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#ddd6fe'}
+                                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#ede9fe'}
+                            >
+                                <Plus size={14} />
+                                Task
                             </button>
                         </div>
                     )
@@ -1992,6 +2066,163 @@ const ModulePage = ({ title, type }) => {
                 orgId={orgId}
                 orgName={orgName}
             />
+
+            {/* Assign Project Modal */}
+            {showAssignProjectModal && selectedEmployee && (
+                <div style={{
+                    position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
+                    backdropFilter: 'blur(4px)'
+                }}>
+                    <div style={{
+                        backgroundColor: 'var(--surface)', padding: '24px', borderRadius: '16px',
+                        width: '100%', maxWidth: '400px', boxShadow: 'var(--shadow-xl)',
+                        border: '1px solid var(--border)'
+                    }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+                            <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Assign to Project</h3>
+                            <button onClick={() => setShowAssignProjectModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)' }}>
+                                <X size={20} />
+                            </button>
+                        </div>
+
+                        <div style={{ marginBottom: '16px' }}>
+                            <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>Member</p>
+                            <p style={{ fontWeight: 600 }}>{selectedEmployee.name}</p>
+                        </div>
+
+                        <div style={{ marginBottom: '16px' }}>
+                            <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: 500, marginBottom: '8px' }}>Select Project</label>
+                            <select
+                                id="project-select"
+                                style={{
+                                    width: '100%', padding: '10px', borderRadius: '8px',
+                                    border: '1px solid var(--border)', backgroundColor: 'var(--bg-primary)'
+                                }}
+                            >
+                                <option value="">-- Choose a Project --</option>
+                                {allOrgProjects.map(p => (
+                                    <option key={p.id} value={p.id}>{p.name}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div style={{ marginBottom: '20px' }}>
+                            <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: 500, marginBottom: '8px' }}>Role in Project</label>
+                            <select
+                                id="role-select"
+                                style={{
+                                    width: '100%', padding: '10px', borderRadius: '8px',
+                                    border: '1px solid var(--border)', backgroundColor: 'var(--bg-primary)'
+                                }}
+                                defaultValue="employee"
+                            >
+                                <option value="manager">Manager</option>
+                                <option value="team_lead">Team Lead</option>
+                                <option value="employee">{orgName === 'Cohort' ? 'Student' : 'Employee'}</option>
+                            </select>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '12px' }}>
+                            <button
+                                onClick={() => setShowAssignProjectModal(false)}
+                                style={{
+                                    flex: 1, padding: '10px', borderRadius: '8px',
+                                    border: '1px solid var(--border)', backgroundColor: 'transparent',
+                                    fontWeight: 600, cursor: 'pointer'
+                                }}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                disabled={assignmentLoading}
+                                onClick={async () => {
+                                    const projectId = document.getElementById('project-select').value;
+                                    const role = document.getElementById('role-select').value;
+                                    if (!projectId) {
+                                        addToast('Please select a project', 'error');
+                                        return;
+                                    }
+                                    setAssignmentLoading(true);
+                                    try {
+                                        // 1. Insert into project_members
+                                        const { error } = await supabase.from('project_members').insert({
+                                            project_id: projectId,
+                                            user_id: selectedEmployee.id,
+                                            role: role,
+                                            org_id: orgId
+                                        });
+                                        if (error) throw error;
+
+                                        // 2. Sync with team_members
+                                        await supabase.from('team_members').insert({
+                                            team_id: projectId,
+                                            profile_id: selectedEmployee.id,
+                                            role_in_project: role,
+                                            org_id: orgId
+                                        });
+
+                                        addToast('Member assigned successfully', 'success');
+                                        setShowAssignProjectModal(false);
+                                        setRefreshTrigger(prev => prev + 1);
+                                    } catch (err) {
+                                        console.error(err);
+                                        addToast(err.code === '23505' ? 'Already in this project' : 'Failed to assign project', 'error');
+                                    } finally {
+                                        setAssignmentLoading(false);
+                                    }
+                                }}
+                                style={{
+                                    flex: 1, padding: '10px', borderRadius: '8px',
+                                    backgroundColor: 'var(--primary)', color: 'white', border: 'none',
+                                    fontWeight: 600, cursor: 'pointer', opacity: assignmentLoading ? 0.7 : 1
+                                }}
+                            >
+                                {assignmentLoading ? 'Assigning...' : 'Assign'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Assign Task Modal (Simplified) */}
+            {showAssignTaskModal && selectedEmployee && (
+                <div style={{
+                    position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
+                    backdropFilter: 'blur(4px)'
+                }}>
+                    <div style={{
+                        backgroundColor: 'var(--surface)', padding: '24px', borderRadius: '16px',
+                        width: '100%', maxWidth: '400px', boxShadow: 'var(--shadow-xl)',
+                        border: '1px solid var(--border)'
+                    }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+                            <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Assign Task</h3>
+                            <button onClick={() => setShowAssignTaskModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)' }}>
+                                <X size={20} />
+                            </button>
+                        </div>
+
+                        <p style={{ marginBottom: '20px', color: 'var(--text-secondary)' }}>
+                            To assign a task to <strong>{selectedEmployee.name}</strong>, please navigate to the Project Tasks page for their project and use the "Add Task" button.
+                        </p>
+
+                        <div style={{ display: 'flex', gap: '12px' }}>
+                            <button
+                                onClick={() => setShowAssignTaskModal(false)}
+                                style={{
+                                    flex: 1, padding: '10px', borderRadius: '8px',
+                                    border: '1px solid var(--border)', backgroundColor: 'transparent',
+                                    fontWeight: 600, cursor: 'pointer'
+                                }}
+                            >
+                                Close
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

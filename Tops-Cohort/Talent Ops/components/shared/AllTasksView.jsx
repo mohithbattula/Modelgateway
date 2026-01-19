@@ -13,7 +13,7 @@ const LIFECYCLE_PHASES = [
     { key: 'deployment', label: 'Deployment', short: 'D' }
 ];
 
-const AllTasksView = ({ userRole = 'employee', projectRole = 'employee', userId, orgId, addToast, viewMode = 'default', projectId, onBack, hideHeader = false }) => {
+const AllTasksView = ({ userRole = 'employee', projectRole = 'employee', userId, orgId, addToast, viewMode = 'default', projectId, onBack, hideHeader = false, hideTitle = false }) => {
     const { currentProject, projectRole: contextProjectRole } = useProject();
 
     // Determine which project ID to use: Prop takes precedence over context
@@ -74,7 +74,8 @@ const AllTasksView = ({ userRole = 'employee', projectRole = 'employee', userId,
         dueTime: '',
         priority: 'Medium',
         allocatedHours: '',
-        requiredPhases: ['requirement_refiner', 'design_guidance', 'build_guidance', 'acceptance_criteria', 'deployment']
+        requiredPhases: ['requirement_refiner', 'design_guidance', 'build_guidance', 'acceptance_criteria', 'deployment'],
+        phaseGuidance: {} // { requirement_refiner: "Guidance text...", ... }
     });
 
     useEffect(() => {
@@ -474,7 +475,8 @@ const AllTasksView = ({ userRole = 'employee', projectRole = 'employee', userId,
                 status: 'pending',
                 allocated_hours: parseFloat(newTask.allocatedHours),
                 phase_validations: {
-                    active_phases: newTask.requiredPhases
+                    active_phases: newTask.requiredPhases,
+                    guidance: newTask.phaseGuidance
                 },
                 org_id: orgId
             }));
@@ -512,7 +514,8 @@ const AllTasksView = ({ userRole = 'employee', projectRole = 'employee', userId,
                 dueTime: '',
                 priority: 'Medium',
                 allocatedHours: '',
-                requiredPhases: ['requirement_refiner', 'design_guidance', 'build_guidance', 'acceptance_criteria', 'deployment']
+                requiredPhases: ['requirement_refiner', 'design_guidance', 'build_guidance', 'acceptance_criteria', 'deployment'],
+                phaseGuidance: {}
             });
             fetchData();
         } catch (error) {
@@ -1008,27 +1011,35 @@ const AllTasksView = ({ userRole = 'employee', projectRole = 'employee', userId,
             {/* Header */}
             {!hideHeader && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                            {onBack && (
-                                <button
-                                    onClick={onBack}
-                                    style={{
-                                        background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: '#64748b'
-                                    }}
-                                >
-                                    <ChevronDown size={28} style={{ transform: 'rotate(90deg)' }} />
-                                </button>
-                            )}
-                            <h1 style={{ fontSize: '2rem', fontWeight: 'bold', color: '#0f172a', margin: 0 }}>
-                                {viewMode === 'my_tasks' ? 'My Tasks' : (viewMode === 'team_tasks' ? 'All Project Tasks' : (userRole === 'executive' ? 'All Tasks' : ((userRole === 'manager' || userRole === 'team_lead') && (!effectiveProjectRole || effectiveProjectRole === 'manager' || effectiveProjectRole === 'team_lead') ? 'Team Tasks' : 'Your Tasks')))}
-                            </h1>
+                    {!hideTitle && (
+                        <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                {onBack && (
+                                    <button
+                                        onClick={onBack}
+                                        style={{
+                                            background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: '#64748b'
+                                        }}
+                                    >
+                                        <ChevronDown size={28} style={{ transform: 'rotate(90deg)' }} />
+                                    </button>
+                                )}
+                                <h1 style={{ fontSize: '2rem', fontWeight: 'bold', color: '#0f172a', margin: 0 }}>
+                                    {viewMode === 'my_tasks' ? 'My Tasks' : (viewMode === 'team_tasks' ? 'All Project Tasks' : (userRole === 'executive' ? 'All Tasks' : ((userRole === 'manager' || userRole === 'team_lead') && (!effectiveProjectRole || effectiveProjectRole === 'manager' || effectiveProjectRole === 'team_lead') ? 'Team Tasks' : 'Your Tasks')))}
+                                </h1>
+                            </div>
+                            <p style={{ color: '#64748b', marginTop: '4px', fontSize: '0.95rem' }}>
+                                {viewMode === 'my_tasks' ? 'Track your personal tasks through the lifecycle' : 'Manage and track all team tasks in one place'}
+                            </p>
                         </div>
-                        <p style={{ color: '#64748b', marginTop: '4px', fontSize: '0.95rem' }}>
-                            {viewMode === 'my_tasks' ? 'Track your personal tasks through the lifecycle' : 'Manage and track all team tasks in one place'}
-                        </p>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'flex-end' }}>
+                    )}
+                    <div style={{
+                        display: 'flex',
+                        flexDirection: hideTitle ? 'row' : 'column',
+                        gap: '12px',
+                        alignItems: hideTitle ? 'center' : 'flex-end',
+                        marginLeft: hideTitle ? 'auto' : '0'
+                    }}>
                         {(userRole === 'manager' || userRole === 'executive') && (!effectiveProjectRole || effectiveProjectRole === 'manager' || effectiveProjectRole === 'team_lead') && (
                             <button
                                 onClick={() => setShowAddTaskModal(true)}
@@ -1834,55 +1845,85 @@ const AllTasksView = ({ userRole = 'employee', projectRole = 'employee', userId,
                                     </div>
                                 )}
 
-                                {/* Lifecycle Stages Selection */}
+                                {/* Lifecycle Stages Selection with Guidance */}
                                 <div>
                                     <label style={{ display: 'block', fontSize: '0.9rem', fontWeight: 600, color: '#334155', marginBottom: '8px' }}>
                                         Required Lifecycle Stages <span style={{ color: '#ef4444' }}>*</span>
                                     </label>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
                                         {LIFECYCLE_PHASES.map(phase => (
-                                            <label
-                                                key={phase.key}
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: '6px',
-                                                    fontSize: '0.85rem',
-                                                    cursor: 'pointer',
-                                                    userSelect: 'none'
-                                                }}
-                                            >
-                                                <input
-                                                    type="checkbox"
-                                                    checked={newTask.requiredPhases.includes(phase.key)}
-                                                    onChange={(e) => {
-                                                        if (e.target.checked) {
-                                                            const newPhases = [...newTask.requiredPhases, phase.key];
-                                                            // Sort by original order
-                                                            newPhases.sort((a, b) => {
-                                                                const idxA = LIFECYCLE_PHASES.findIndex(p => p.key === a);
-                                                                const idxB = LIFECYCLE_PHASES.findIndex(p => p.key === b);
-                                                                return idxA - idxB;
-                                                            });
-                                                            setNewTask({ ...newTask, requiredPhases: newPhases });
-                                                        } else {
-                                                            // Prevent unchecking all (require at least one)
-                                                            if (newTask.requiredPhases.length > 1) {
-                                                                setNewTask({
-                                                                    ...newTask,
-                                                                    requiredPhases: newTask.requiredPhases.filter(p => p !== phase.key)
-                                                                });
-                                                            }
-                                                        }
+                                            <div key={phase.key}>
+                                                <label
+                                                    style={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: '6px',
+                                                        fontSize: '0.85rem',
+                                                        cursor: 'pointer',
+                                                        userSelect: 'none',
+                                                        fontWeight: newTask.requiredPhases.includes(phase.key) ? 600 : 400
                                                     }}
-                                                    style={{ accentColor: '#0f172a' }}
-                                                />
-                                                {phase.label}
-                                            </label>
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={newTask.requiredPhases.includes(phase.key)}
+                                                        onChange={(e) => {
+                                                            if (e.target.checked) {
+                                                                const newPhases = [...newTask.requiredPhases, phase.key];
+                                                                newPhases.sort((a, b) => {
+                                                                    const idxA = LIFECYCLE_PHASES.findIndex(p => p.key === a);
+                                                                    const idxB = LIFECYCLE_PHASES.findIndex(p => p.key === b);
+                                                                    return idxA - idxB;
+                                                                });
+                                                                setNewTask({ ...newTask, requiredPhases: newPhases });
+                                                            } else {
+                                                                if (newTask.requiredPhases.length > 1) {
+                                                                    const updatedGuidance = { ...newTask.phaseGuidance };
+                                                                    delete updatedGuidance[phase.key];
+                                                                    setNewTask({
+                                                                        ...newTask,
+                                                                        requiredPhases: newTask.requiredPhases.filter(p => p !== phase.key),
+                                                                        phaseGuidance: updatedGuidance
+                                                                    });
+                                                                }
+                                                            }
+                                                        }}
+                                                        style={{ accentColor: '#0f172a' }}
+                                                    />
+                                                    {phase.label}
+                                                </label>
+                                                {/* Guidance Input - Show only if phase is checked */}
+                                                {newTask.requiredPhases.includes(phase.key) && (
+                                                    <div style={{ marginTop: '8px', marginLeft: '24px' }}>
+                                                        <textarea
+                                                            placeholder={`Guidance for ${phase.label} stage (optional)...`}
+                                                            value={newTask.phaseGuidance[phase.key] || ''}
+                                                            onChange={(e) => setNewTask({
+                                                                ...newTask,
+                                                                phaseGuidance: {
+                                                                    ...newTask.phaseGuidance,
+                                                                    [phase.key]: e.target.value
+                                                                }
+                                                            })}
+                                                            style={{
+                                                                width: '100%',
+                                                                padding: '8px 10px',
+                                                                border: '1px solid #e2e8f0',
+                                                                borderRadius: '6px',
+                                                                fontSize: '0.85rem',
+                                                                outline: 'none',
+                                                                minHeight: '60px',
+                                                                resize: 'vertical',
+                                                                backgroundColor: 'white'
+                                                            }}
+                                                        />
+                                                    </div>
+                                                )}
+                                            </div>
                                         ))}
                                     </div>
                                     <p style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '4px' }}>
-                                        Uncheck stages that are not needed for this task.
+                                        Provide instructions or document links for each stage to guide the assignee.
                                     </p>
                                 </div>
 
@@ -2122,6 +2163,46 @@ const AllTasksView = ({ userRole = 'employee', projectRole = 'employee', userId,
                                         </div>
                                     )}
                                 </div>
+
+                                {/* Manager Guidance Section */}
+                                {(() => {
+                                    let parsedValidations = selectedTask.phase_validations;
+                                    if (typeof selectedTask.phase_validations === 'string') {
+                                        try {
+                                            parsedValidations = JSON.parse(selectedTask.phase_validations);
+                                        } catch (e) { }
+                                    }
+                                    const currentPhaseKey = selectedTask.lifecycle_state || parsedValidations?.active_phases?.[0] || 'requirement_refiner';
+                                    const guidance = parsedValidations?.guidance?.[currentPhaseKey];
+                                    const currentPhaseLabel = LIFECYCLE_PHASES.find(p => p.key === currentPhaseKey)?.label || 'Current Phase';
+
+                                    if (!guidance) return null;
+
+                                    return (
+                                        <div style={{
+                                            padding: '16px',
+                                            backgroundColor: '#eff6ff',
+                                            borderRadius: '10px',
+                                            border: '1px solid #bfdbfe'
+                                        }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                                                <FileText size={16} style={{ color: '#2563eb' }} />
+                                                <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#1e40af' }}>
+                                                    Manager Guidance for {currentPhaseLabel}
+                                                </span>
+                                            </div>
+                                            <p style={{
+                                                fontSize: '0.9rem',
+                                                color: '#1e3a5f',
+                                                lineHeight: '1.6',
+                                                margin: 0,
+                                                whiteSpace: 'pre-wrap'
+                                            }}>
+                                                {guidance}
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
 
                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
                                     <div>

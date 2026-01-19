@@ -30,6 +30,13 @@ const MyTasksPage = () => {
     const [showViewModal, setShowViewModal] = useState(false);
     const [taskForView, setTaskForView] = useState(null);
 
+    // Extension request states
+    const [showExtensionModal, setShowExtensionModal] = useState(false);
+    const [taskForExtension, setTaskForExtension] = useState(null);
+    const [extensionReason, setExtensionReason] = useState('');
+    const [extensionHours, setExtensionHours] = useState('');
+    const [submittingExtension, setSubmittingExtension] = useState(false);
+
     useEffect(() => {
         if (currentProject?.id) {
             fetchTasks();
@@ -384,6 +391,55 @@ const MyTasksPage = () => {
         setShowViewModal(true);
     };
 
+    const openExtensionModal = (task) => {
+        setTaskForExtension(task);
+        setExtensionReason('');
+        setExtensionHours('');
+        setShowExtensionModal(true);
+    };
+
+    const submitExtensionRequest = async () => {
+        if (!extensionReason.trim()) {
+            addToast?.('Please provide a reason for the extension', 'error');
+            return;
+        }
+        if (!extensionHours || Number(extensionHours) <= 0) {
+            addToast?.('Please enter valid additional hours', 'error');
+            return;
+        }
+
+        setSubmittingExtension(true);
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) throw new Error('Not authenticated');
+
+            const { data: profile } = await supabase
+                .from('profiles')
+                .select('org_id')
+                .eq('id', user.id)
+                .single();
+
+            const { error } = await supabase.from('extension_requests').insert({
+                task_id: taskForExtension.id,
+                requested_by: user.id,
+                reason: extensionReason.trim(),
+                additional_hours: parseFloat(extensionHours),
+                org_id: profile?.org_id
+            });
+
+            if (error) throw error;
+
+            addToast?.('Extension request submitted! Awaiting manager approval.', 'success');
+            setShowExtensionModal(false);
+            setTaskForExtension(null);
+        } catch (error) {
+            console.error('Error submitting extension request:', error);
+            addToast?.('Failed to submit extension request: ' + error.message, 'error');
+        } finally {
+            setSubmittingExtension(false);
+        }
+    };
+
     const getPriorityColor = (priority) => {
         switch (priority) {
             case 'high': return { bg: '#fee2e2', text: '#991b1b' };
@@ -559,13 +615,30 @@ const MyTasksPage = () => {
                             filteredTasks.map(task => {
                                 const priorityColor = getPriorityColor(task.priority);
                                 const subStateColor = getSubStateColor(task.sub_state);
+                                const isOverdue = task.is_overdue;
+                                const isLocked = task.is_locked;
 
                                 return (
-                                    <tr key={task.id} style={{ borderBottom: '1px solid #f1f5f9', transition: 'background-color 0.2s' }}>
+                                    <tr key={task.id} style={{
+                                        borderBottom: '1px solid #f1f5f9',
+                                        transition: 'background-color 0.2s',
+                                        backgroundColor: isOverdue ? '#fef2f2' : 'transparent',
+                                        borderLeft: isOverdue ? '4px solid #ef4444' : 'none'
+                                    }}>
                                         <td style={{ padding: '16px' }}>
                                             <div>
-                                                <div style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.95rem' }}>
+                                                <div style={{ fontWeight: 600, color: isOverdue ? '#991b1b' : '#1e293b', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                                     {task.title}
+                                                    {isLocked && (
+                                                        <span style={{ backgroundColor: '#fecaca', color: '#991b1b', fontSize: '0.7rem', padding: '2px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                                                            🔒 LOCKED
+                                                        </span>
+                                                    )}
+                                                    {isOverdue && !isLocked && (
+                                                        <span style={{ backgroundColor: '#fef3c7', color: '#92400e', fontSize: '0.7rem', padding: '2px 6px', borderRadius: '4px', fontWeight: 600 }}>
+                                                            ⏰ OVERDUE
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 {task.description && (
                                                     <div style={{ fontSize: '0.85rem', color: '#64748b', marginTop: '4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '250px' }}>
@@ -699,6 +772,30 @@ const MyTasksPage = () => {
                                                         <AlertTriangle size={12} />
                                                         Add Issue
                                                     </button>
+                                                    {isLocked && (
+                                                        <button
+                                                            onClick={() => openExtensionModal(task)}
+                                                            style={{
+                                                                padding: '6px 10px',
+                                                                borderRadius: '6px',
+                                                                backgroundColor: '#8b5cf6',
+                                                                color: 'white',
+                                                                border: 'none',
+                                                                fontWeight: 500,
+                                                                cursor: 'pointer',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '4px',
+                                                                fontSize: '0.75rem',
+                                                                transition: 'background-color 0.2s',
+                                                                whiteSpace: 'nowrap'
+                                                            }}
+                                                            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#7c3aed'}
+                                                            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#8b5cf6'}
+                                                        >
+                                                            ⏱️ Request Extension
+                                                        </button>
+                                                    )}
                                                 </div>
                                             )}
                                         </td>
@@ -979,6 +1076,47 @@ const MyTasksPage = () => {
                             </div>
                         </div>
 
+                        {/* Manager Guidance Section */}
+                        {(() => {
+                            let parsedValidations = taskForView.phase_validations;
+                            if (typeof taskForView.phase_validations === 'string') {
+                                try {
+                                    parsedValidations = JSON.parse(taskForView.phase_validations);
+                                } catch (e) { }
+                            }
+                            const currentPhaseKey = taskForView.lifecycle_state || parsedValidations?.active_phases?.[0] || 'requirement_refiner';
+                            const guidance = parsedValidations?.guidance?.[currentPhaseKey];
+                            const currentPhaseLabel = LIFECYCLE_PHASES.find(p => p.key === currentPhaseKey)?.label || 'Current Phase';
+
+                            if (!guidance) return null;
+
+                            return (
+                                <div style={{
+                                    padding: '16px',
+                                    backgroundColor: '#eff6ff',
+                                    borderRadius: '12px',
+                                    border: '1px solid #bfdbfe',
+                                    marginBottom: '24px'
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                                        <FileText size={16} style={{ color: '#2563eb' }} />
+                                        <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#1e40af' }}>
+                                            Manager Guidance for {currentPhaseLabel}
+                                        </span>
+                                    </div>
+                                    <p style={{
+                                        fontSize: '0.9rem',
+                                        color: '#1e3a5f',
+                                        lineHeight: '1.6',
+                                        margin: 0,
+                                        whiteSpace: 'pre-wrap'
+                                    }}>
+                                        {guidance}
+                                    </p>
+                                </div>
+                            );
+                        })()}
+
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>ALLOCATED HOURS</label>
@@ -1127,6 +1265,105 @@ const MyTasksPage = () => {
                                 style={{ padding: '10px 24px', borderRadius: '8px', backgroundColor: '#e2e8f0', color: '#475569', border: 'none', fontWeight: 600, cursor: 'pointer' }}
                             >
                                 Close
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Extension Request Modal */}
+            {showExtensionModal && taskForExtension && (
+                <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1001, backdropFilter: 'blur(4px)' }}>
+                    <div style={{ backgroundColor: 'var(--surface)', padding: '32px', borderRadius: '20px', width: '500px', maxWidth: '90%', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
+                            <div style={{ backgroundColor: '#ede9fe', borderRadius: '12px', padding: '12px' }}>
+                                <Clock size={24} color="#8b5cf6" />
+                            </div>
+                            <div>
+                                <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>Request Time Extension</h3>
+                                <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>{taskForExtension.title}</p>
+                            </div>
+                        </div>
+
+                        <div style={{ marginBottom: '24px', padding: '16px', backgroundColor: '#fef2f2', borderRadius: '12px', border: '1px solid #fecaca' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#991b1b', fontWeight: 600, marginBottom: '8px' }}>
+                                🔒 Task is Locked
+                            </div>
+                            <p style={{ fontSize: '0.85rem', color: '#7f1d1d', margin: 0 }}>
+                                This task has exceeded its allocated time. You must request an extension from your project manager to continue working on it.
+                            </p>
+                        </div>
+
+                        <div style={{ marginBottom: '20px' }}>
+                            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '0.9rem' }}>
+                                Additional Hours Needed *
+                            </label>
+                            <input
+                                type="number"
+                                min="0.5"
+                                step="0.5"
+                                value={extensionHours}
+                                onChange={(e) => setExtensionHours(e.target.value)}
+                                placeholder="e.g. 4"
+                                style={{
+                                    width: '100%',
+                                    padding: '12px',
+                                    borderRadius: '10px',
+                                    border: '1px solid var(--border)',
+                                    fontSize: '0.9rem',
+                                    boxSizing: 'border-box'
+                                }}
+                            />
+                        </div>
+
+                        <div style={{ marginBottom: '24px' }}>
+                            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '0.9rem' }}>
+                                Reason for Extension *
+                            </label>
+                            <textarea
+                                value={extensionReason}
+                                onChange={(e) => setExtensionReason(e.target.value)}
+                                placeholder="Please explain why you need more time to complete this task..."
+                                rows={4}
+                                style={{
+                                    width: '100%',
+                                    padding: '12px',
+                                    borderRadius: '10px',
+                                    border: '1px solid var(--border)',
+                                    fontSize: '0.9rem',
+                                    boxSizing: 'border-box',
+                                    resize: 'vertical'
+                                }}
+                            />
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
+                            <button
+                                onClick={() => { setShowExtensionModal(false); setTaskForExtension(null); }}
+                                disabled={submittingExtension}
+                                style={{ padding: '12px 24px', borderRadius: '10px', backgroundColor: 'var(--background)', border: '1px solid var(--border)', cursor: 'pointer', fontWeight: 600 }}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={submitExtensionRequest}
+                                disabled={!extensionReason.trim() || !extensionHours || submittingExtension}
+                                style={{
+                                    padding: '12px 24px',
+                                    borderRadius: '10px',
+                                    background: (extensionReason.trim() && extensionHours) ? 'linear-gradient(135deg, #8b5cf6, #7c3aed)' : '#e5e7eb',
+                                    color: (extensionReason.trim() && extensionHours) ? 'white' : '#9ca3af',
+                                    border: 'none',
+                                    fontWeight: 600,
+                                    cursor: (extensionReason.trim() && extensionHours) ? 'pointer' : 'not-allowed',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                    boxShadow: (extensionReason.trim() && extensionHours) ? '0 4px 15px rgba(139, 92, 246, 0.3)' : 'none'
+                                }}
+                            >
+                                <Send size={16} />
+                                {submittingExtension ? 'Submitting...' : 'Submit Request'}
                             </button>
                         </div>
                     </div>

@@ -1,8 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Bot, User, MessageSquare, X, Move, Loader, ChevronDown } from 'lucide-react';
+import { Send, Bot, User, MessageSquare, X, Move, Loader } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { supabase } from '../../../../lib/supabaseClient';
-import { fetchSmartButtons, trackButtonClick, extractPageContext } from '../../../chatbot/smartButtonsConfig';
 
 // Get chatbot API URL from environment variable
 const CHATBOT_BASE_URL = import.meta.env.VITE_CHATBOT_API_URL || 'http://localhost:8080';
@@ -16,9 +15,6 @@ const Chatbot = () => {
     ]);
     const [isLoading, setIsLoading] = useState(false);
     const [userProfile, setUserProfile] = useState(null);
-    const [smartButtons, setSmartButtons] = useState([]);
-    const [buttonCategories, setButtonCategories] = useState({});
-    const [expandedCategories, setExpandedCategories] = useState(new Set(['Quick Actions']));
     const messagesEndRef = useRef(null);
 
     // Dragging state
@@ -32,7 +28,6 @@ const Chatbot = () => {
 
     // Get current page context
     const location = useLocation();
-
 
     // Fetch user profile on mount
     useEffect(() => {
@@ -69,32 +64,10 @@ const Chatbot = () => {
         localStorage.setItem('chatbot-position', JSON.stringify(position));
     }, [position]);
 
-    // Fetch smart buttons when route or profile changes
-    useEffect(() => {
-        const loadSmartButtons = async () => {
-            if (!userProfile) return;
-
-            const context = extractPageContext(location.pathname);
-            const buttons = await fetchSmartButtons(
-                userProfile.id,
-                location.pathname,
-                context,
-                userProfile.role
-            );
-
-            setButtonCategories(buttons);
-
-            // Auto-expand first category
-            if (Object.keys(buttons).length > 0) {
-                setExpandedCategories(new Set([Object.keys(buttons)[0]]));
-            }
-        };
-
-        loadSmartButtons();
-    }, [location.pathname, userProfile]);
-
     const handleSend = async (queryText = null) => {
-        const userMessage = queryText || input.trim();
+        // Ensure queryText is a string, not a React event object
+        const textToUse = typeof queryText === 'string' ? queryText : null;
+        const userMessage = textToUse || input.trim();
         if (!userMessage || isLoading) return;
 
         setMessages(prev => [...prev, { role: 'user', text: userMessage }]);
@@ -192,34 +165,6 @@ const Chatbot = () => {
         } finally {
             setIsLoading(false);
         }
-    };
-
-    // Handle button click
-    const handleButtonClick = async (query, label, category) => {
-        // Track analytics
-        if (userProfile) {
-            await trackButtonClick(
-                userProfile.id,
-                label,
-                query,
-                category,
-                location.pathname
-            );
-        }
-
-        // Send query
-        handleSend(query);
-    };
-
-    // Toggle category expansion
-    const toggleCategory = (category) => {
-        const newExpanded = new Set(expandedCategories);
-        if (newExpanded.has(category)) {
-            newExpanded.delete(category);
-        } else {
-            newExpanded.add(category);
-        }
-        setExpandedCategories(newExpanded);
     };
 
     // Drag handlers
@@ -430,99 +375,6 @@ const Chatbot = () => {
                         <div ref={messagesEndRef} />
                     </div>
 
-                    {/* Smart Buttons - Categorized */}
-                    {Object.keys(buttonCategories).length > 0 && (
-                        <div style={{
-                            maxHeight: '250px',
-                            overflowY: 'auto',
-                            backgroundColor: 'var(--background)',
-                            borderTop: '1px solid var(--border)'
-                        }}>
-                            {Object.entries(buttonCategories).map(([category, buttons]) => (
-                                <div key={category} style={{ marginBottom: '4px' }}>
-                                    {/* Category Header */}
-                                    <button
-                                        onClick={() => toggleCategory(category)}
-                                        style={{
-                                            width: '100%',
-                                            padding: '10px 16px',
-                                            backgroundColor: 'var(--surface)',
-                                            border: 'none',
-                                            borderBottom: '1px solid var(--border)',
-                                            display: 'flex',
-                                            justifyContent: 'space-between',
-                                            alignItems: 'center',
-                                            cursor: 'pointer',
-                                            fontSize: '0.85rem',
-                                            fontWeight: '600',
-                                            color: 'var(--text-main)',
-                                            transition: 'background-color 0.2s ease'
-                                        }}
-                                        onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--background)'}
-                                        onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'var(--surface)'}
-                                    >
-                                        <span>{category}</span>
-                                        <ChevronDown
-                                            size={16}
-                                            style={{
-                                                transform: expandedCategories.has(category) ? 'rotate(180deg)' : 'rotate(0deg)',
-                                                transition: 'transform 0.2s ease'
-                                            }}
-                                        />
-                                    </button>
-
-                                    {/* Category Buttons */}
-                                    {expandedCategories.has(category) && (
-                                        <div style={{
-                                            padding: '12px',
-                                            display: 'flex',
-                                            flexWrap: 'wrap',
-                                            gap: '8px',
-                                            backgroundColor: 'var(--background)',
-                                            animation: 'slideDown 0.2s ease'
-                                        }}>
-                                            {buttons.map((button, index) => (
-                                                <button
-                                                    key={index}
-                                                    onClick={() => handleButtonClick(button.query, button.label, category)}
-                                                    disabled={isLoading}
-                                                    style={{
-                                                        padding: '8px 12px',
-                                                        borderRadius: '8px',
-                                                        border: '1px solid var(--border)',
-                                                        backgroundColor: 'var(--surface)',
-                                                        color: 'var(--text-main)',
-                                                        fontSize: '0.85rem',
-                                                        cursor: isLoading ? 'not-allowed' : 'pointer',
-                                                        transition: 'all 0.2s ease',
-                                                        whiteSpace: 'nowrap',
-                                                        opacity: isLoading ? 0.5 : 1
-                                                    }}
-                                                    onMouseEnter={(e) => {
-                                                        if (!isLoading) {
-                                                            e.currentTarget.style.backgroundColor = 'var(--accent)';
-                                                            e.currentTarget.style.color = 'white';
-                                                            e.currentTarget.style.transform = 'translateY(-2px)';
-                                                            e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
-                                                        }
-                                                    }}
-                                                    onMouseLeave={(e) => {
-                                                        e.currentTarget.style.backgroundColor = 'var(--surface)';
-                                                        e.currentTarget.style.color = 'var(--text-main)';
-                                                        e.currentTarget.style.transform = 'translateY(0)';
-                                                        e.currentTarget.style.boxShadow = 'none';
-                                                    }}
-                                                >
-                                                    {button.label}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    )}
-
                     {/* Input */}
                     <div style={{
                         padding: '12px',
@@ -551,7 +403,7 @@ const Chatbot = () => {
                             }}
                         />
                         <button
-                            onClick={handleSend}
+                            onClick={() => handleSend()}
                             disabled={isLoading || !input.trim()}
                             style={{
                                 width: '44px',

@@ -176,8 +176,10 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ isOpen, onCl
                 // Update profile with department, job_title and join date
                 if (formData.department_id || formData.joinDate || formData.job_title || formData.employment_type) {
                     const updateData: any = {};
-                    // Only add columns that exist in the profiles schema
-                    // Removed: department, join_date, job_title, employment_type as they are missing in the Cohort schema
+                    // Add join_date if provided
+                    if (formData.joinDate) {
+                        updateData.join_date = formData.joinDate;
+                    }
 
                     console.log('Updating profile for user:', userId, 'with data:', updateData);
 

@@ -1,6 +1,7 @@
 .env
-__pycache__/
 *.txt
+__pycache__/
+
 debug_*.py
 test_*.py
 button_suggestions.py
